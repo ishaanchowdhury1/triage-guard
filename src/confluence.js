@@ -14,6 +14,11 @@ export function htmlToText(html = '') {
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
+    .replace(/&[lr]squo;/g, "'")
+    .replace(/&[lr]dquo;/g, '"')
+    .replace(/&[mn]dash;/g, '-')
+    .replace(/&hellip;/g, '...')
+    .replace(/&[a-z]+;/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }

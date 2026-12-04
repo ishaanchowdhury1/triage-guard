@@ -14,7 +14,8 @@ import { searchPages, getPageText } from './confluence';
 const STOP_WORDS = new Set(
   ('a an the and or but if then is are was were be been to of in on at for with from by this that it its ' +
     'i me my we our you your he she they them please help need cannot cant not no yes can will would should ' +
-    'could have has had do does did get got when what why how hi hello thanks thank issue problem working work')
+    'could have has had do does did get got when what why how hi hello thanks thank issue problem working work ' +
+    'new old now one yesterday today tomorrow switched since still also just keeps keep every')
     .split(' ')
 );
 
@@ -211,6 +212,7 @@ export async function maskPiiInTicket(payload) {
 }
 
 // ACTION 5: search Confluence knowledge base articles related to the ticket
+// Optional: set KB_SPACE_KEY (forge variables set KB_SPACE_KEY IKB) to only search one space.
 export async function findKbArticles(payload) {
   const issueKey = resolveIssueKey(payload);
   if (!issueKey) return { error: 'No work item key given.' };
@@ -221,41 +223,49 @@ export async function findKbArticles(payload) {
     const words = keywords(redactText(text).clean);
     if (!words.length) return { issueKey, articles: [], note: 'Ticket has too little text to search with.' };
 
-    const textClause = words.map((w) => `text ~ "${w}"`).join(' OR ');
-    const pages = await searchPages(`type = page AND (${textClause})`, 15);
+    // siteSearch ranks results by relevance, like the Confluence search bar
+    const spaceKey = (process.env.KB_SPACE_KEY || '').trim();
+    const spaceClause = spaceKey ? ` AND space = "${spaceKey}"` : '';
+    let pages = await searchPages(`type = page${spaceClause} AND siteSearch ~ "${words.join(' ')}"`, 10);
+    if (!pages.length) {
+      // Fallback: match any keyword
+      const anyWord = words.map((w) => `text ~ "${w}"`).join(' OR ');
+      pages = await searchPages(`type = page${spaceClause} AND (${anyWord})`, 10);
+    }
 
-    // Score each page by how many keywords appear in its title and excerpt
-    const scored = pages
-      .map((p) => {
-        const pText = `${p.title} ${p.excerpt}`.toLowerCase();
-        const hits = words.filter((w) => pText.includes(w));
-        return { p, score: hits.length / words.length, hits };
-      })
-      .filter((s) => s.score > 0)
+    // Read the top pages and score them by how many keywords appear in title + body
+    const scored = [];
+    for (const p of pages.slice(0, 5)) {
+      const body = await getPageText(p.id);
+      const pText = `${p.title} ${body || p.excerpt}`.toLowerCase();
+      const hits = words.filter((w) => pText.includes(w));
+      scored.push({ p, body, score: hits.length / words.length, hits });
+    }
+
+    // Keep only real matches: at least 2 keywords in common
+    const articles = scored
+      .filter((s) => s.hits.length >= 2)
       .sort((a, b) => b.score - a.score)
-      .slice(0, 2);
-
-    const articles = [];
-    for (const { p, score, hits } of scored) {
-      const body = redactText(await getPageText(p.id)).clean;
-      articles.push({
+      .slice(0, 2)
+      .map(({ p, body, score, hits }) => ({
         title: p.title,
         space: p.space,
         url: p.url,
-        content: (body || p.excerpt).slice(0, 1500),
+        content: redactText(body || p.excerpt).clean.slice(0, 1500),
         matchScore: Math.round(score * 100),
         matchedOn: hits,
-      });
-    }
+      }));
 
     const best = articles[0]?.matchScore || 0;
     return {
       issueKey,
       searchedFor: words,
+      searchedSpace: spaceKey || 'all spaces',
       articles,
       confidence: best >= 60 ? 'high' : best >= 35 ? 'medium' : 'low',
     };
   } catch (err) {
+    console.error(`findKbArticles failed for ${issueKey}: ${err.message}`);
     return { error: err.message };
   }
 }
