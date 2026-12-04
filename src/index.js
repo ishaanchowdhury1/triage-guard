@@ -9,6 +9,7 @@ import {
   updateIssueFields,
 } from './jira';
 import { redactText, detectInjection } from './redact';
+import { searchPages, getPageText } from './confluence';
 
 const STOP_WORDS = new Set(
   ('a an the and or but if then is are was were be been to of in on at for with from by this that it its ' +
@@ -204,6 +205,56 @@ export async function maskPiiInTicket(payload) {
     );
 
     return { success: true, issueKey, masked };
+  } catch (err) {
+    return { error: err.message };
+  }
+}
+
+// ACTION 5: search Confluence knowledge base articles related to the ticket
+export async function findKbArticles(payload) {
+  const issueKey = resolveIssueKey(payload);
+  if (!issueKey) return { error: 'No work item key given.' };
+
+  try {
+    const issue = await getIssue(issueKey);
+    const text = `${issue.fields.summary || ''} ${adfToText(issue.fields.description)}`;
+    const words = keywords(redactText(text).clean);
+    if (!words.length) return { issueKey, articles: [], note: 'Ticket has too little text to search with.' };
+
+    const textClause = words.map((w) => `text ~ "${w}"`).join(' OR ');
+    const pages = await searchPages(`type = page AND (${textClause})`, 15);
+
+    // Score each page by how many keywords appear in its title and excerpt
+    const scored = pages
+      .map((p) => {
+        const pText = `${p.title} ${p.excerpt}`.toLowerCase();
+        const hits = words.filter((w) => pText.includes(w));
+        return { p, score: hits.length / words.length, hits };
+      })
+      .filter((s) => s.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 2);
+
+    const articles = [];
+    for (const { p, score, hits } of scored) {
+      const body = redactText(await getPageText(p.id)).clean;
+      articles.push({
+        title: p.title,
+        space: p.space,
+        url: p.url,
+        content: (body || p.excerpt).slice(0, 1500),
+        matchScore: Math.round(score * 100),
+        matchedOn: hits,
+      });
+    }
+
+    const best = articles[0]?.matchScore || 0;
+    return {
+      issueKey,
+      searchedFor: words,
+      articles,
+      confidence: best >= 60 ? 'high' : best >= 35 ? 'medium' : 'low',
+    };
   } catch (err) {
     return { error: err.message };
   }
