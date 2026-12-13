@@ -1,4 +1,5 @@
 // Finds and hides personal or secret data before the AI ever sees it.
+// Admins can change the rules on a Confluence page (see rules.js).
 
 const PII_RULES = [
   { type: 'email', regex: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g },
@@ -18,10 +19,23 @@ const INJECTION_PATTERNS = [
   /act as (an? )?(admin|administrator|developer|root)/i,
 ];
 
+// Rules loaded from the admin page. They are set at the start of every action.
+let disabledTypes = new Set();
+let customPii = [];
+let customInjection = [];
+
+export function setRules(rules = {}) {
+  disabledTypes = new Set(rules.disabled || []);
+  customPii = rules.customPii || [];
+  customInjection = rules.customInjection || [];
+}
+
 export function redactText(text = '') {
   let clean = text;
   const found = {};
-  for (const rule of PII_RULES) {
+  // Custom rules run first, so they win over the built-in ones
+  const activeRules = [...customPii, ...PII_RULES.filter((r) => !disabledTypes.has(r.type))];
+  for (const rule of activeRules) {
     clean = clean.replace(rule.regex, (match) => {
       // Skip short number runs that are not really phone numbers
       if (rule.type === 'phone' && !/^\d{10,13}$/.test(match.replace(/\D/g, ''))) return match;
@@ -33,5 +47,5 @@ export function redactText(text = '') {
 }
 
 export function detectInjection(text = '') {
-  return INJECTION_PATTERNS.some((p) => p.test(text));
+  return [...INJECTION_PATTERNS, ...customInjection].some((p) => p.test(text));
 }

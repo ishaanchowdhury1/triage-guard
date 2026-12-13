@@ -8,8 +8,9 @@ import {
   addInternalNote,
   updateIssueFields,
 } from './jira';
-import { redactText, detectInjection } from './redact';
+import { redactText, detectInjection, setRules } from './redact';
 import { searchPages, getPageText } from './confluence';
+import { loadRules } from './rules';
 
 const STOP_WORDS = new Set(
   ('a an the and or but if then is are was were be been to of in on at for with from by this that it its ' +
@@ -38,6 +39,13 @@ function keywords(text, limit = 6) {
 // Rovo passes the issue the user is looking at in payload.context
 function resolveIssueKey(payload) {
   return (payload.issueKey || payload.context?.jira?.issueKey || '').trim().toUpperCase();
+}
+
+// Loads the admin's guardrail rules from Confluence and switches them on
+async function applyGuardrails() {
+  const rules = await loadRules();
+  setRules(rules);
+  return rules;
 }
 
 // Adds up two "found" counts, e.g. {email: 1} + {email: 1, phone: 1}
@@ -82,6 +90,7 @@ export async function getSafeTicket(payload) {
   if (!issueKey) return { error: 'No work item key given. Ask the user which ticket to triage (e.g. IHD-4).' };
 
   try {
+    const rules = await applyGuardrails();
     const issue = await getIssue(issueKey);
     const f = issue.fields;
     const rawText = `${f.summary || ''}\n${adfToText(f.description)}`;
@@ -101,6 +110,10 @@ export async function getSafeTicket(payload) {
       guardrails: {
         piiRedacted: mergeCounts(summary.found, description.found),
         promptInjectionSuspected: detectInjection(rawText),
+        rulesSource: rules.source,
+        customRulesActive: rules.customPii.map((r) => r.type),
+        builtInRulesDisabled: rules.disabled,
+        ruleProblems: rules.problems,
       },
     };
   } catch (err) {
@@ -114,6 +127,7 @@ export async function findSimilarResolved(payload) {
   if (!issueKey) return { error: 'No work item key given.' };
 
   try {
+    await applyGuardrails();
     const issue = await getIssue(issueKey);
     const text = `${issue.fields.summary || ''} ${adfToText(issue.fields.description)}`;
     const words = keywords(redactText(text).clean);
@@ -167,6 +181,7 @@ export async function postTriageNote(payload) {
   if (!note) return { error: 'No note text given.' };
 
   try {
+    await applyGuardrails();
     // Redact again, just in case the note contains personal data
     const safeNote = redactText(note).clean;
     await addInternalNote(issueKey, `🛡️ Triage Guard\n\n${safeNote}`);
@@ -182,6 +197,7 @@ export async function maskPiiInTicket(payload) {
   if (!issueKey) return { error: 'No work item key given.' };
 
   try {
+    await applyGuardrails();
     const issue = await getIssue(issueKey);
     const f = issue.fields;
 
@@ -218,6 +234,7 @@ export async function findKbArticles(payload) {
   if (!issueKey) return { error: 'No work item key given.' };
 
   try {
+    await applyGuardrails();
     const issue = await getIssue(issueKey);
     const text = `${issue.fields.summary || ''} ${adfToText(issue.fields.description)}`;
     const words = keywords(redactText(text).clean);
