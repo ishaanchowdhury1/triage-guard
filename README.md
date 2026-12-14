@@ -6,7 +6,7 @@ Triage Guard redacts personal data *before* the AI ever sees a ticket, warns age
 
 Built with Atlassian Forge for **Codegeist 2026** (Apps for Business Teams, Best Agents bonus).
 
-- **Install link for judges:** [Install Triage Guard](shorturl.at/WiTuC)
+- **Install link for judges:** [Install Triage Guard](https://shorturl.at/WiTuC)
   - Choose your site and keep both **Jira** and **Confluence** ticked. If Confluence shows "Installation failed", click **Install** again. It usually works on the second try.
   - Then open any Jira Service Management ticket, open Rovo, pick **Triage Guard**, and click **Triage this ticket safely**.
 - Demo video: _coming soon_
