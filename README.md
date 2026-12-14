@@ -6,7 +6,9 @@ Triage Guard redacts personal data *before* the AI ever sees a ticket, warns age
 
 Built with Atlassian Forge for **Codegeist 2026** (Apps for Business Teams, Best Agents bonus).
 
-- Install link for judges: _coming soon_
+- **Install link for judges:** [Install Triage Guard](shorturl.at/WiTuC)
+  - Choose your site and keep both **Jira** and **Confluence** ticked. If Confluence shows "Installation failed", click **Install** again. It usually works on the second try.
+  - Then open any Jira Service Management ticket, open Rovo, pick **Triage Guard**, and click **Triage this ticket safely**.
 - Demo video: _coming soon_
 
 ---
@@ -55,7 +57,7 @@ Only REDACTED text is returned to the agent's LLM
 |---|---|
 | `getSafeTicket` | Fetches the ticket, returns redacted text, PII types found, and injection warnings |
 | `findSimilarResolved` | Finds resolved tickets with similar keywords and returns their fix |
-| `findKbArticles` | Searches the Confluence KB space for matching articles |
+| `findKbArticles` | Searches Confluence for matching knowledge-base articles |
 | `postTriageNote` | Posts the triage summary as an internal note (redacted) |
 | `maskPiiInTicket` | Replaces PII in the ticket summary and description with `[REDACTED:type]` |
 
@@ -65,7 +67,7 @@ Only REDACTED text is returned to the agent's LLM
 
 ## Admin rules (no code needed)
 
-Create a Confluence page titled exactly **Triage Guard Rules** in the KB space. Put one rule per line:
+Create a Confluence page titled exactly **Triage Guard Rules** in any space. Put one rule per line:
 
 ```
 custom: employee_id = EMP-\d+
@@ -88,7 +90,7 @@ git clone https://github.com/ishaanchowdhury1/triage-guard.git
 cd triage-guard
 npm install
 forge register
-forge variables set KB_SPACE_KEY YOUR_KB_SPACE_KEY
+forge variables set KB_SPACE_KEY YOUR_KB_SPACE_KEY   # optional: limits KB search to one space
 forge deploy
 forge install --product jira
 forge install --product confluence
