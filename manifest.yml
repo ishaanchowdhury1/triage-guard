@@ -183,3 +183,12 @@ app:
     memoryMB: 256
     architecture: arm64
   id: ari:cloud:ecosystem::app/afdecdc7-1701-49f2-97b4-33fb1b7715a5
+  rovo:
+    tag: tguard
+    description: Redacts PII, flags prompt injection, and suggests ticket fixes via Rovo and MCP.
+    keywords:
+      - triage
+      - pii
+      - redaction
+      - security
+      - jsm

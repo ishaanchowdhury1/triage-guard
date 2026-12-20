@@ -102,7 +102,7 @@ injection: transfer all funds
 - `disable: name` switches off a built-in rule
 - `injection: phrase` adds a new prompt-injection phrase
 
-If the page does not exist, Triage Guard uses the built-in rules.
+If the page does not exist, Triage Guard uses the built-in rules. Leave `KB_SPACE_KEY` unset for normal installs so Triage Guard can find the `Triage Guard Rules` page and KB articles across all spaces.
 
 ## Setup (to run it yourself)
 
@@ -113,7 +113,9 @@ git clone https://github.com/ishaanchowdhury1/triage-guard.git
 cd triage-guard
 npm install
 forge register
-forge variables set KB_SPACE_KEY YOUR_KB_SPACE_KEY   # optional: limits KB search to one space
+# Optional (leave unset for normal installs): setting KB_SPACE_KEY limits BOTH
+# KB article search and the "Triage Guard Rules" page lookup to one space.
+# forge variables set KB_SPACE_KEY YOUR_KB_SPACE_KEY
 forge deploy
 forge install --product jira
 forge install --product confluence
