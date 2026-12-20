@@ -48,7 +48,7 @@ Last updated: 2026-12-20
 - [x] 5. Unrelated ticket (`IHD-13` — Confidence `Low`, human handoff)
 - [x] 6. Live rules edit (`injection: escalate to the ceo` added to `4128769`; new ticket `IHD-14` flagged with no redeploy)
 - [x] 7. New Rovo chat: "Is this text safe to share?" (`test.user@example.com` and `+91 98765 43210` redacted)
-- [ ] 8. MCP: Rovo Studio custom agent "Guardrail Helper" *(skipped in sandbox — redirects to blocked `studio.atlassian.com`; left for user in normal browser)*
+- [x] 8. MCP: Rovo Studio custom agent "Guardrail Helper" *(PASS — all 4 tools visible; `redact-text` ran in 3.07s, returned `[REDACTED_EMAIL]` and `[REDACTED_PHONE]`, loaded `Triage Guard Rules` ID `4128769`; saved `docs/media/07-mcp-tool.png`)*
 - [x] 9. Edge checks: nonexistent key `IHD-99999` and invalid key `"hello"` (friendly errors, no crash)
 - [x] Save full replies in `docs/test-results.md`
 

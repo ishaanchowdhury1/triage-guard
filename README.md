@@ -28,7 +28,9 @@ Built with Atlassian Forge for **Codegeist 2026** (Apps for Business Teams, **Be
 |---|---|
 | ![Confluence Triage Guard Rules page](docs/media/05-rules-page.png) | ![Safe-to-share redaction chat](docs/media/06-safe-to-share.png) |
 
-![Triage Guard Architecture](docs/media/architecture.png)
+| Rovo Studio MCP tool (`redact-text`) | Architecture |
+|---|---|
+| ![Rovo Studio Guardrail Helper calling redact-text MCP tool](docs/media/07-mcp-tool.png) | ![Triage Guard Architecture](docs/media/architecture.png) |
 
 ---
 
