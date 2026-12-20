@@ -1,6 +1,6 @@
 # Triage Guard - Privacy Policy
 
-Last updated: 14 December 2026
+Last updated: 20 December 2026
 
 Triage Guard is a Forge app for Jira Service Management and Confluence, built by Ishaan Chowdhury for Atlassian Codegeist 2026.
 

@@ -1,7 +1,7 @@
 {
-  "name": "rovo-agent-rovo",
-  "version": "1.2.3",
-  "description": "a sample forge app with rovo-agent module",
+  "name": "triage-guard",
+  "version": "1.0.0",
+  "description": "Privacy-first Rovo agent and Atlassian MCP server for Jira Service Management that redacts PII, flags prompt injection, and suggests grounded fixes.",
   "main": "index.js",
   "scripts": {
     "test": "node --test"
