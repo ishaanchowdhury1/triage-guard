@@ -7,10 +7,14 @@ import {
   adfToText,
   addInternalNote,
   updateIssueFields,
-} from './jira';
-import { redactText, detectInjection } from './redact';
-import { searchPages, getPageText } from './confluence';
-import { loadRules } from './rules';
+} from './jira.js';
+import { redactText, detectInjection } from './redact.js';
+import { searchPages, getPageText, sanitizeSpaceKey } from './confluence.js';
+import { loadRules } from './rules.js';
+
+const ISSUE_KEY_REGEX = /^[A-Z][A-Z0-9_]+-\d+$/;
+const PROJECT_KEY_REGEX = /^[A-Z][A-Z0-9_]+$/;
+const MAX_SUMMARY_LENGTH = 255;
 
 const STOP_WORDS = new Set(
   ('a an the and or but if then is are was were be been to of in on at for with from by this that it its ' +
@@ -20,15 +24,37 @@ const STOP_WORDS = new Set(
     .split(' ')
 );
 
-// Pick the most useful words from a ticket to search with
-function keywords(text, limit = 6) {
+// Validates Jira issue keys coming from Rovo/LLM inputs before they enter URLs or JQL.
+export function isValidIssueKey(issueKey) {
+  return ISSUE_KEY_REGEX.test(String(issueKey || ''));
+}
+
+// Truncates a masked summary to Jira's 255-character limit without leaving a half-cut tag.
+export function truncateSummary(text, maxLen = MAX_SUMMARY_LENGTH) {
+  const str = String(text || '');
+  if (str.length <= maxLen) return str;
+  const sliced = str.slice(0, maxLen);
+  const lastOpen = sliced.lastIndexOf('[');
+  if (lastOpen !== -1 && sliced.indexOf(']', lastOpen) === -1) {
+    const tail = sliced.slice(lastOpen);
+    if ('[REDACTED_'.startsWith(tail) || tail.startsWith('[REDACTED_')) {
+      return sliced.slice(0, lastOpen).trimEnd();
+    }
+  }
+  return sliced;
+}
+
+// Pick the most useful words from a ticket to search with.
+// Supports Unicode letters, combining marks (e.g. Hindi/Arabic), and digits, and strips stray hyphens.
+export function keywords(text, limit = 6) {
   const counts = {};
-  text
+  String(text || '')
     .toLowerCase()
-    .replace(/\[redacted_[a-z_]+\]/g, ' ')
-    .replace(/[^a-z0-9\s-]/g, ' ')
+    .replace(/\[redacted_[a-z0-9_]+\]/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}\s-]/gu, ' ')
     .split(/\s+/)
-    .filter((w) => w.length > 2 && !STOP_WORDS.has(w))
+    .map((w) => w.replace(/^-+|-+$/g, ''))
+    .filter((w) => w.length > 2 && /[\p{L}\p{N}]/u.test(w) && !STOP_WORDS.has(w))
     .forEach((w) => (counts[w] = (counts[w] || 0) + 1));
   return Object.entries(counts)
     .sort((a, b) => b[1] - a[1])
@@ -41,6 +67,15 @@ function resolveIssueKey(payload) {
   return (payload.issueKey || payload.context?.jira?.issueKey || '').trim().toUpperCase();
 }
 
+// Validates the resolved key and returns a friendly error message when missing or malformed.
+function validateIssueKey(issueKey, missingMessage = 'No work item key given.') {
+  if (!issueKey) return missingMessage;
+  if (!isValidIssueKey(issueKey)) {
+    return `Invalid work item key "${issueKey}". Use a Jira key like IHD-4.`;
+  }
+  return null;
+}
+
 // Adds up two "found" counts, e.g. {email: 1} + {email: 1, phone: 1}
 function mergeCounts(a, b) {
   const out = { ...a };
@@ -48,9 +83,16 @@ function mergeCounts(a, b) {
   return out;
 }
 
+// Checks whether a ticket belongs to a Jira Service Management (service_desk) project.
+// In standard Jira projects, sd.public.comment is ignored and notes become PUBLIC.
+function isServiceDeskProject(issue) {
+  return issue?.fields?.project?.projectTypeKey === 'service_desk';
+}
+
 // Walks the ADF tree and redacts every piece of text, keeping the formatting.
-// Also removes links that point to personal data (like mailto: links).
-function redactAdf(node, rules, counts = {}) {
+// Also removes links that point to personal data (like mailto: links) and redacts
+// PII inside url/href attributes on inlineCard and blockCard nodes.
+export function redactAdf(node, rules = {}, counts = {}) {
   if (!node || typeof node !== 'object') return { node, counts };
   const copy = { ...node };
 
@@ -67,6 +109,22 @@ function redactAdf(node, rules, counts = {}) {
     }
   }
 
+  if ((copy.type === 'inlineCard' || copy.type === 'blockCard') && copy.attrs && typeof copy.attrs === 'object') {
+    const nextAttrs = { ...copy.attrs };
+    let attrChanged = false;
+    for (const attrKey of ['url', 'href']) {
+      if (typeof nextAttrs[attrKey] === 'string' && nextAttrs[attrKey]) {
+        const { clean, found } = redactText(nextAttrs[attrKey], rules);
+        if (Object.keys(found).length > 0) {
+          nextAttrs[attrKey] = clean;
+          counts = mergeCounts(counts, found);
+          attrChanged = true;
+        }
+      }
+    }
+    if (attrChanged) copy.attrs = nextAttrs;
+  }
+
   if (Array.isArray(copy.content)) {
     copy.content = copy.content.map((child) => {
       const r = redactAdf(child, rules, counts);
@@ -80,7 +138,11 @@ function redactAdf(node, rules, counts = {}) {
 // ACTION 1: read a ticket safely (PII removed, prompt-injection checked)
 export async function getSafeTicket(payload) {
   const issueKey = resolveIssueKey(payload);
-  if (!issueKey) return { error: 'No work item key given. Ask the user which ticket to triage (e.g. IHD-4).' };
+  const keyError = validateIssueKey(
+    issueKey,
+    'No work item key given. Ask the user which ticket to triage (e.g. IHD-4).'
+  );
+  if (keyError) return { error: keyError };
 
   try {
     const rules = await loadRules();
@@ -117,17 +179,25 @@ export async function getSafeTicket(payload) {
 // ACTION 2: find similar tickets that were already resolved, with how they were fixed
 export async function findSimilarResolved(payload) {
   const issueKey = resolveIssueKey(payload);
-  if (!issueKey) return { error: 'No work item key given.' };
+  const keyError = validateIssueKey(issueKey);
+  if (keyError) return { error: keyError };
 
   try {
     const rules = await loadRules();
     const issue = await getIssue(issueKey);
+    const projectKey = issue.fields.project?.key || '';
+    if (!PROJECT_KEY_REGEX.test(projectKey)) {
+      return { issueKey, similar: [], confidence: 'low', note: 'Could not determine a valid project key.' };
+    }
+
     const text = `${issue.fields.summary || ''} ${adfToText(issue.fields.description)}`;
     const words = keywords(redactText(text, rules).clean);
-    if (!words.length) return { issueKey, similar: [], note: 'Ticket has too little text to compare.' };
+    if (!words.length) {
+      return { issueKey, similar: [], confidence: 'low', note: 'Ticket has too little usable text to compare.' };
+    }
 
     const textClause = words.map((w) => `text ~ "${w}"`).join(' OR ');
-    const jql = `project = "${issue.fields.project.key}" AND statusCategory = Done AND key != ${issueKey} AND (${textClause}) ORDER BY updated DESC`;
+    const jql = `project = "${projectKey}" AND statusCategory = Done AND key != ${issueKey} AND (${textClause}) ORDER BY updated DESC`;
     const candidates = await searchIssues(jql, 25);
 
     // Score each candidate by how many keywords it shares
@@ -141,18 +211,23 @@ export async function findSimilarResolved(payload) {
       .sort((a, b) => b.score - a.score)
       .slice(0, 3);
 
-    const similar = [];
-    for (const { c, score, hits } of scored) {
-      const fix = redactText(await getLastComment(c.key), rules).clean;
-      similar.push({
-        key: c.key,
-        summary: redactText(c.fields.summary || '', rules).clean,
-        resolution: c.fields.resolution?.name || c.fields.status?.name,
-        howItWasFixed: fix.slice(0, 800) || 'No resolution comment found.',
-        matchScore: Math.round(score * 100),
-        matchedOn: hits,
-      });
-    }
+    // Fetch fix comments in parallel to stay well inside Forge's action time limit
+    const similar = await Promise.all(
+      scored.map(async ({ c, score, hits }) => {
+        const rawSummary = c.fields.summary || '';
+        const rawFix = await getLastComment(c.key);
+        const fix = redactText(rawFix, rules).clean;
+        return {
+          key: c.key,
+          summary: redactText(rawSummary, rules).clean,
+          resolution: c.fields.resolution?.name || c.fields.status?.name,
+          howItWasFixed: fix.slice(0, 800) || 'No resolution comment found.',
+          matchScore: Math.round(score * 100),
+          matchedOn: hits,
+          promptInjectionSuspected: detectInjection(`${rawSummary}\n${rawFix}`, rules),
+        };
+      })
+    );
 
     const best = similar[0]?.matchScore || 0;
     return {
@@ -169,12 +244,24 @@ export async function findSimilarResolved(payload) {
 // ACTION 3: post the triage result as an internal note (agents only)
 export async function postTriageNote(payload) {
   const issueKey = resolveIssueKey(payload);
+  const keyError = validateIssueKey(issueKey);
+  if (keyError) return { error: keyError };
+
   const note = (payload.note || '').trim();
-  if (!issueKey) return { error: 'No work item key given.' };
   if (!note) return { error: 'No note text given.' };
 
   try {
     const rules = await loadRules();
+    const issue = await getIssue(issueKey);
+    if (!isServiceDeskProject(issue)) {
+      const projectKey = issue.fields?.project?.key || issueKey;
+      return {
+        error:
+          `Refused to post an internal note on ${issueKey}: project ${projectKey} is not a Jira Service Management ` +
+          '(service_desk) project. In standard Jira projects, the internal-note flag is ignored and the note would be public.',
+      };
+    }
+
     // Redact again, just in case the note contains personal data
     const safeNote = redactText(note, rules).clean;
     await addInternalNote(issueKey, `🛡️ Triage Guard\n\n${safeNote}`);
@@ -187,13 +274,22 @@ export async function postTriageNote(payload) {
 // ACTION 4: permanently mask personal data in the ticket's summary and description
 export async function maskPiiInTicket(payload) {
   const issueKey = resolveIssueKey(payload);
-  if (!issueKey) return { error: 'No work item key given.' };
+  const keyError = validateIssueKey(issueKey);
+  if (keyError) return { error: keyError };
 
   try {
     const rules = await loadRules();
     const issue = await getIssue(issueKey);
-    const f = issue.fields;
+    if (!isServiceDeskProject(issue)) {
+      const projectKey = issue.fields?.project?.key || issueKey;
+      return {
+        error:
+          `Refused to mask ${issueKey}: project ${projectKey} is not a Jira Service Management (service_desk) project. ` +
+          'Because this action also records an internal audit note, it only runs on service desk projects where internal visibility is enforced.',
+      };
+    }
 
+    const f = issue.fields;
     const summary = redactText(f.summary || '', rules);
     const description = f.description ? redactAdf(f.description, rules) : { node: null, counts: {} };
     const masked = mergeCounts(summary.found, description.counts);
@@ -203,7 +299,7 @@ export async function maskPiiInTicket(payload) {
     }
 
     const fields = {};
-    if (Object.keys(summary.found).length) fields.summary = summary.clean;
+    if (Object.keys(summary.found).length) fields.summary = truncateSummary(summary.clean);
     if (Object.keys(description.counts).length) fields.description = description.node;
     await updateIssueFields(issueKey, fields);
 
@@ -224,32 +320,52 @@ export async function maskPiiInTicket(payload) {
 // Optional: set KB_SPACE_KEY (forge variables set KB_SPACE_KEY IKB) to only search one space.
 export async function findKbArticles(payload) {
   const issueKey = resolveIssueKey(payload);
-  if (!issueKey) return { error: 'No work item key given.' };
+  const keyError = validateIssueKey(issueKey);
+  if (keyError) return { error: keyError };
 
   try {
     const rules = await loadRules();
     const issue = await getIssue(issueKey);
     const text = `${issue.fields.summary || ''} ${adfToText(issue.fields.description)}`;
     const words = keywords(redactText(text, rules).clean);
-    if (!words.length) return { issueKey, articles: [], note: 'Ticket has too little text to search with.' };
-
-    // siteSearch ranks results by relevance, like the Confluence search bar
-    const spaceKey = (process.env.KB_SPACE_KEY || '').trim();
-    const spaceClause = spaceKey ? ` AND space = "${spaceKey}"` : '';
-    let pages = await searchPages(`type = page${spaceClause} AND siteSearch ~ "${words.join(' ')}"`, 10);
-    if (!pages.length) {
-      // Fallback: match any keyword
-      const anyWord = words.map((w) => `text ~ "${w}"`).join(' OR ');
-      pages = await searchPages(`type = page${spaceClause} AND (${anyWord})`, 10);
+    if (!words.length) {
+      return { issueKey, articles: [], confidence: 'low', note: 'Ticket has too little usable text to search with.' };
     }
 
-    // Read the top pages and score them by how many keywords appear in title + body
-    const scored = [];
-    for (const p of pages.slice(0, 5)) {
-      const body = await getPageText(p.id);
-      const pText = `${p.title} ${body || p.excerpt}`.toLowerCase();
-      const hits = words.filter((w) => pText.includes(w));
-      scored.push({ p, body, score: hits.length / words.length, hits });
+    const spaceKey = sanitizeSpaceKey(process.env.KB_SPACE_KEY);
+    const spaceClause = spaceKey ? ` AND space = "${spaceKey}"` : '';
+
+    // Confluence might not be installed or accessible; degrade gracefully instead of failing triage.
+    let pages;
+    let scored;
+    try {
+      // siteSearch ranks results by relevance, like the Confluence search bar
+      pages = await searchPages(`type = page${spaceClause} AND siteSearch ~ "${words.join(' ')}"`, 10);
+      if (!pages.length) {
+        // Fallback: match any keyword
+        const anyWord = words.map((w) => `text ~ "${w}"`).join(' OR ');
+        pages = await searchPages(`type = page${spaceClause} AND (${anyWord})`, 10);
+      }
+
+      // Read the top pages in parallel and score them by keyword overlap in title + body
+      scored = await Promise.all(
+        pages.slice(0, 5).map(async (p) => {
+          const body = await getPageText(p.id);
+          const pText = `${p.title} ${body || p.excerpt}`.toLowerCase();
+          const hits = words.filter((w) => pText.includes(w));
+          return { p, body, score: hits.length / words.length, hits };
+        })
+      );
+    } catch (confluenceErr) {
+      console.error(`Confluence KB search unavailable for ${issueKey}: ${confluenceErr.message}`);
+      return {
+        issueKey,
+        searchedFor: words,
+        searchedSpace: spaceKey || 'all spaces',
+        articles: [],
+        confidence: 'low',
+        note: 'Confluence knowledge base is unavailable or could not be searched right now.',
+      };
     }
 
     // Keep only real matches: at least 2 keywords in common
@@ -257,14 +373,18 @@ export async function findKbArticles(payload) {
       .filter((s) => s.hits.length >= 2)
       .sort((a, b) => b.score - a.score)
       .slice(0, 2)
-      .map(({ p, body, score, hits }) => ({
-        title: p.title,
-        space: p.space,
-        url: p.url,
-        content: redactText(body || p.excerpt, rules).clean.slice(0, 1500),
-        matchScore: Math.round(score * 100),
-        matchedOn: hits,
-      }));
+      .map(({ p, body, score, hits }) => {
+        const rawContent = body || p.excerpt;
+        return {
+          title: p.title,
+          space: p.space,
+          url: p.url,
+          content: redactText(rawContent, rules).clean.slice(0, 1500),
+          matchScore: Math.round(score * 100),
+          matchedOn: hits,
+          promptInjectionSuspected: detectInjection(`${p.title}\n${rawContent}`, rules),
+        };
+      });
 
     const best = articles[0]?.matchScore || 0;
     return {
