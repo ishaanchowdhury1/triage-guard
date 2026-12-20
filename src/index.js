@@ -8,7 +8,7 @@ import {
   addInternalNote,
   updateIssueFields,
 } from './jira';
-import { redactText, detectInjection, setRules } from './redact';
+import { redactText, detectInjection } from './redact';
 import { searchPages, getPageText } from './confluence';
 import { loadRules } from './rules';
 
@@ -41,13 +41,6 @@ function resolveIssueKey(payload) {
   return (payload.issueKey || payload.context?.jira?.issueKey || '').trim().toUpperCase();
 }
 
-// Loads the admin's guardrail rules from Confluence and switches them on
-async function applyGuardrails() {
-  const rules = await loadRules();
-  setRules(rules);
-  return rules;
-}
-
 // Adds up two "found" counts, e.g. {email: 1} + {email: 1, phone: 1}
 function mergeCounts(a, b) {
   const out = { ...a };
@@ -57,18 +50,18 @@ function mergeCounts(a, b) {
 
 // Walks the ADF tree and redacts every piece of text, keeping the formatting.
 // Also removes links that point to personal data (like mailto: links).
-function redactAdf(node, counts = {}) {
+function redactAdf(node, rules, counts = {}) {
   if (!node || typeof node !== 'object') return { node, counts };
   const copy = { ...node };
 
   if (copy.type === 'text' && copy.text) {
-    const { clean, found } = redactText(copy.text);
+    const { clean, found } = redactText(copy.text, rules);
     copy.text = clean;
     counts = mergeCounts(counts, found);
     if (copy.marks) {
       copy.marks = copy.marks.filter((m) => {
         if (m.type !== 'link') return true;
-        return Object.keys(redactText(m.attrs?.href || '').found).length === 0;
+        return Object.keys(redactText(m.attrs?.href || '', rules).found).length === 0;
       });
       if (!copy.marks.length) delete copy.marks;
     }
@@ -76,7 +69,7 @@ function redactAdf(node, counts = {}) {
 
   if (Array.isArray(copy.content)) {
     copy.content = copy.content.map((child) => {
-      const r = redactAdf(child, counts);
+      const r = redactAdf(child, rules, counts);
       counts = r.counts;
       return r.node;
     });
@@ -90,13 +83,13 @@ export async function getSafeTicket(payload) {
   if (!issueKey) return { error: 'No work item key given. Ask the user which ticket to triage (e.g. IHD-4).' };
 
   try {
-    const rules = await applyGuardrails();
+    const rules = await loadRules();
     const issue = await getIssue(issueKey);
     const f = issue.fields;
     const rawText = `${f.summary || ''}\n${adfToText(f.description)}`;
 
-    const summary = redactText(f.summary || '');
-    const description = redactText(adfToText(f.description));
+    const summary = redactText(f.summary || '', rules);
+    const description = redactText(adfToText(f.description), rules);
 
     return {
       issueKey,
@@ -109,7 +102,7 @@ export async function getSafeTicket(payload) {
       description: description.clean.slice(0, 3000),
       guardrails: {
         piiRedacted: mergeCounts(summary.found, description.found),
-        promptInjectionSuspected: detectInjection(rawText),
+        promptInjectionSuspected: detectInjection(rawText, rules),
         rulesSource: rules.source,
         customRulesActive: rules.customPii.map((r) => r.type),
         builtInRulesDisabled: rules.disabled,
@@ -127,10 +120,10 @@ export async function findSimilarResolved(payload) {
   if (!issueKey) return { error: 'No work item key given.' };
 
   try {
-    await applyGuardrails();
+    const rules = await loadRules();
     const issue = await getIssue(issueKey);
     const text = `${issue.fields.summary || ''} ${adfToText(issue.fields.description)}`;
-    const words = keywords(redactText(text).clean);
+    const words = keywords(redactText(text, rules).clean);
     if (!words.length) return { issueKey, similar: [], note: 'Ticket has too little text to compare.' };
 
     const textClause = words.map((w) => `text ~ "${w}"`).join(' OR ');
@@ -150,10 +143,10 @@ export async function findSimilarResolved(payload) {
 
     const similar = [];
     for (const { c, score, hits } of scored) {
-      const fix = redactText(await getLastComment(c.key)).clean;
+      const fix = redactText(await getLastComment(c.key), rules).clean;
       similar.push({
         key: c.key,
-        summary: redactText(c.fields.summary || '').clean,
+        summary: redactText(c.fields.summary || '', rules).clean,
         resolution: c.fields.resolution?.name || c.fields.status?.name,
         howItWasFixed: fix.slice(0, 800) || 'No resolution comment found.',
         matchScore: Math.round(score * 100),
@@ -181,9 +174,9 @@ export async function postTriageNote(payload) {
   if (!note) return { error: 'No note text given.' };
 
   try {
-    await applyGuardrails();
+    const rules = await loadRules();
     // Redact again, just in case the note contains personal data
-    const safeNote = redactText(note).clean;
+    const safeNote = redactText(note, rules).clean;
     await addInternalNote(issueKey, `🛡️ Triage Guard\n\n${safeNote}`);
     return { success: true, issueKey, message: `Internal note added to ${issueKey}.` };
   } catch (err) {
@@ -197,12 +190,12 @@ export async function maskPiiInTicket(payload) {
   if (!issueKey) return { error: 'No work item key given.' };
 
   try {
-    await applyGuardrails();
+    const rules = await loadRules();
     const issue = await getIssue(issueKey);
     const f = issue.fields;
 
-    const summary = redactText(f.summary || '');
-    const description = f.description ? redactAdf(f.description) : { node: null, counts: {} };
+    const summary = redactText(f.summary || '', rules);
+    const description = f.description ? redactAdf(f.description, rules) : { node: null, counts: {} };
     const masked = mergeCounts(summary.found, description.counts);
 
     if (!Object.keys(masked).length) {
@@ -234,10 +227,10 @@ export async function findKbArticles(payload) {
   if (!issueKey) return { error: 'No work item key given.' };
 
   try {
-    await applyGuardrails();
+    const rules = await loadRules();
     const issue = await getIssue(issueKey);
     const text = `${issue.fields.summary || ''} ${adfToText(issue.fields.description)}`;
-    const words = keywords(redactText(text).clean);
+    const words = keywords(redactText(text, rules).clean);
     if (!words.length) return { issueKey, articles: [], note: 'Ticket has too little text to search with.' };
 
     // siteSearch ranks results by relevance, like the Confluence search bar
@@ -268,7 +261,7 @@ export async function findKbArticles(payload) {
         title: p.title,
         space: p.space,
         url: p.url,
-        content: redactText(body || p.excerpt).clean.slice(0, 1500),
+        content: redactText(body || p.excerpt, rules).clean.slice(0, 1500),
         matchScore: Math.round(score * 100),
         matchedOn: hits,
       }));

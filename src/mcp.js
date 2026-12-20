@@ -3,7 +3,7 @@
 // or external MCP clients like Claude or Cursor) can clean text before
 // an AI model reads it.
 
-import { redactText, detectInjection, setRules } from './redact';
+import { redactText, detectInjection } from './redact';
 import { loadRules } from './rules';
 
 const MAX_LENGTH = 20000;
@@ -15,16 +15,15 @@ export async function redactAnyText(payload) {
 
   try {
     const rules = await loadRules();
-    setRules(rules);
 
     const input = text.slice(0, MAX_LENGTH);
-    const { clean, found } = redactText(input);
+    const { clean, found } = redactText(input, rules);
 
     return {
       redactedText: clean,
       piiRedacted: found,
       piiFound: Object.keys(found).length > 0,
-      promptInjectionSuspected: detectInjection(input),
+      promptInjectionSuspected: detectInjection(input, rules),
       truncated: text.length > MAX_LENGTH,
       rulesSource: rules.source,
       customRulesActive: rules.customPii.map((r) => r.type),

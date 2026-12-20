@@ -1,7 +1,8 @@
 // Reads the guardrail rules from a Confluence page called "Triage Guard Rules".
 // If the page is missing or broken, the built-in rules are used.
 
-import { searchPages, getPageText } from './confluence';
+import { searchPages, getPageText } from './confluence.js';
+import { normalizeForInjection } from './redact.js';
 
 const RULES_PAGE_TITLE = 'Triage Guard Rules';
 const BUILT_IN_TYPES = ['email', 'api_key', 'password', 'card_number', 'aadhaar', 'pan', 'phone'];
@@ -32,17 +33,38 @@ export function parseRules(text) {
       if (BUILT_IN_TYPES.includes(type)) disabled.push(type);
       else problems.push(`Unknown rule to disable: ${value}`);
     } else if (kind === 'injection') {
-      customInjection.push(new RegExp(escapeRegex(value), 'i'));
+      const phrase = normalizeForInjection(value);
+      if (!phrase) {
+        problems.push(`Empty injection phrase ignored: ${value}`);
+        continue;
+      }
+      customInjection.push(new RegExp(escapeRegex(phrase), 'i'));
     } else {
       const eq = value.indexOf('=');
       if (eq < 1) {
         problems.push(`Custom rule needs "name = pattern": ${value}`);
         continue;
       }
-      const name = value.slice(0, eq).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
+      const name = value
+        .slice(0, eq)
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '');
       const pattern = value.slice(eq + 1).trim();
+      if (!name) {
+        problems.push(`Custom rule has an invalid name: ${value}`);
+        continue;
+      }
       try {
-        customPii.push({ type: name, regex: new RegExp(pattern.slice(0, 200), 'g') });
+        const regex = new RegExp(pattern.slice(0, 200), 'g');
+        // Reject patterns like "x*" or "a?" that match empty text and would insert tags everywhere
+        if (regex.test('')) {
+          problems.push(`Pattern for ${name} matches empty text and was ignored: ${pattern}`);
+          continue;
+        }
+        regex.lastIndex = 0;
+        customPii.push({ type: name, regex });
       } catch (err) {
         problems.push(`Bad pattern for ${name}: ${err.message}`);
       }
