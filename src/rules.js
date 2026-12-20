@@ -1,7 +1,7 @@
 // Reads the guardrail rules from a Confluence page called "Triage Guard Rules".
 // If the page is missing or broken, the built-in rules are used.
 
-import { searchPages, getPageText } from './confluence.js';
+import { searchPages, getPageText, sanitizeSpaceKey } from './confluence.js';
 import { normalizeForInjection } from './redact.js';
 
 const RULES_PAGE_TITLE = 'Triage Guard Rules';
@@ -73,17 +73,35 @@ export function parseRules(text) {
   return { disabled, customPii, customInjection, problems };
 }
 
+// Picks the most recently modified rules page when multiple pages share the title.
+export function pickRulesPage(pages = []) {
+  if (!pages.length) return null;
+  const sorted = [...pages].sort((a, b) => {
+    const tA = Date.parse(a.lastModified || '') || 0;
+    const tB = Date.parse(b.lastModified || '') || 0;
+    return tB - tA;
+  });
+  return sorted[0];
+}
+
 export async function loadRules() {
   const defaults = { disabled: [], customPii: [], customInjection: [], problems: [], source: 'built-in defaults' };
   try {
-    const spaceKey = (process.env.KB_SPACE_KEY || '').trim();
+    const spaceKey = sanitizeSpaceKey(process.env.KB_SPACE_KEY);
     const spaceClause = spaceKey ? ` AND space = "${spaceKey}"` : '';
-    const pages = await searchPages(`type = page${spaceClause} AND title = "${RULES_PAGE_TITLE}"`, 1);
+    const pages = await searchPages(`type = page${spaceClause} AND title = "${RULES_PAGE_TITLE}"`, 10);
     if (!pages.length) return defaults;
 
-    const text = await getPageText(pages[0].id);
+    const chosen = pickRulesPage(pages);
+    const text = await getPageText(chosen.id);
     const rules = parseRules(text);
-    return { ...rules, source: `Confluence page "${RULES_PAGE_TITLE}"` };
+    const spaceInfo = chosen.space ? `space: ${chosen.space}` : 'unknown space';
+    const source =
+      pages.length > 1
+        ? `Confluence page "${RULES_PAGE_TITLE}" (most recently modified of ${pages.length} matches, ${spaceInfo}, ID ${chosen.id})`
+        : `Confluence page "${RULES_PAGE_TITLE}" (${spaceInfo}, ID ${chosen.id})`;
+
+    return { ...rules, source };
   } catch (err) {
     console.error(`Could not load guardrail rules: ${err.message}`);
     return defaults;
