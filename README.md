@@ -4,12 +4,12 @@
 
 Triage Guard redacts personal data *before* the AI ever sees a ticket, warns agents about prompt-injection attempts, and suggests fixes drawn from your own resolved tickets and Confluence knowledge base. When the agent approves, it can post an internal triage note and mask the personal data in the ticket itself.
 
-Built with Atlassian Forge for **Codegeist 2026** (Apps for Business Teams, Best Agents bonus).
+Built with Atlassian Forge for **Codegeist 2026** (Apps for Business Teams, **Best Agents** bonus, and **Best app with Atlassian MCP** bonus).
 
 - **Install link for judges:** [Install Triage Guard](https://shorturl.at/WiTuC)
   - Choose your site and keep both **Jira** and **Confluence** ticked. If Confluence shows "Installation failed", click **Install** again. It usually works on the second try.
   - Then open any Jira Service Management ticket, open Rovo, pick **Triage Guard**, and click **Triage this ticket safely**.
-- Demo video: _coming soon_
+- **Demo video:** _[Add YouTube URL here]_
 
 ---
 
@@ -23,29 +23,30 @@ Generic AI triage reads the raw ticket. Triage Guard puts guardrails first.
 
 | Feature | How it works |
 |---|---|
-| **Redact before AI** | Every action runs the ticket text through `applyGuardrails()` inside the Forge function. Rovo only receives the redacted version. |
-| **Prompt-injection warning** | Detects phrases like "ignore previous instructions" and flags the ticket instead of obeying it. |
-| **Fixes from history** | Searches resolved tickets in the same project and returns the fix comment from the closest match. |
-| **Fixes from the KB** | Searches a Confluence knowledge-base space (CQL) and cites the matching article. |
+| **Redact before AI** | Every action runs text through `redactText(text, rules)` inside the Forge function before Rovo sees it. Card numbers are validated with the Luhn checksum (skipping order IDs and preserving trailing spaces), and date/timestamp patterns (such as `2026-12-20 14:51` or `2026/12/20 09:15:22`) are skipped by the phone rule. |
+| **Prompt-injection warning** | Normalises text (lowercasing, collapsing whitespace/newlines, stripping zero-width characters) and checks ticket content, resolved-ticket fixes, and KB articles for injection attempts, returning `promptInjectionSuspected` per item. |
+| **Fixes from history** | Searches resolved tickets in the same project (using Unicode-aware keywords) and fetches the latest substantive non-Triage-Guard fix comments in parallel. |
+| **Fixes from the KB** | Searches a Confluence knowledge-base space (CQL, with sanitised `KB_SPACE_KEY`) in parallel and cites matching articles. Falls back gracefully if Confluence is unavailable. |
 | **Confidence rating** | Says HIGH / MEDIUM / LOW so the agent knows how much to trust the suggestion. |
-| **Write-back (with consent)** | Posts the triage as an internal note, and masks PII in the ticket summary and description. Only after the user says yes. |
-| **Admin-editable rules** | Admins edit a Confluence page called `Triage Guard Rules` to add custom PII patterns, switch built-in rules off, or add injection phrases. No redeploy needed. |
+| **Write-back (with consent)** | Posts the triage as an internal note and masks PII in the ticket summary, ADF text, links, and card URLs. Only runs on Jira Service Management (`service_desk`) projects so internal notes can never accidentally post publicly. |
+| **Admin-editable rules** | Admins edit a Confluence page called `Triage Guard Rules` to add custom PII patterns, switch built-in rules off, or add injection phrases. Empty-matching custom regexes are rejected safely. If several pages share the title, the most recently modified one is used. |
+| **Reusable MCP server** | A `rovo:mcp` module (`triage-guard-mcp`) exposes 4 read-only guardrail tools so Rovo Studio custom agents and MCP clients can reuse the same guardrails. |
 
 ## Architecture
 
 ```
-Agent (Rovo chat)
+Agent (Rovo chat)  /  Rovo Studio custom agent (MCP)
    |
-   |  calls one of 5 actions
+   |  calls one of 6 actions (4 exposed via rovo:mcp)
    v
-Forge functions (src/index.js)
+Forge functions (src/index.js, src/mcp.js)
    |
-   |-- applyGuardrails()  <-- rules.js loads "Triage Guard Rules" page (Confluence)
+   |-- rules.js loads "Triage Guard Rules" page (Confluence)
    |        |
-   |        +-- redact.js  (PII regex rules + injection patterns)
+   |        +-- redact.js  (PII regex + Luhn/date checks + normalised injection checks)
    |
-   |-- jira.js        (read issues, search resolved tickets, post notes, update fields)
-   +-- confluence.js  (CQL search + page text for KB articles)
+   |-- jira.js        (validated keys, service_desk check, retry on 429, Jira REST API)
+   +-- confluence.js  (sanitised CQL search, retry on 429, parallel page reads)
    |
    v
 Only REDACTED text is returned to the agent's LLM
@@ -56,10 +57,32 @@ Only REDACTED text is returned to the agent's LLM
 | Action | Purpose |
 |---|---|
 | `getSafeTicket` | Fetches the ticket, returns redacted text, PII types found, and injection warnings |
-| `findSimilarResolved` | Finds resolved tickets with similar keywords and returns their fix |
-| `findKbArticles` | Searches Confluence for matching knowledge-base articles |
-| `postTriageNote` | Posts the triage summary as an internal note (redacted) |
-| `maskPiiInTicket` | Replaces PII in the ticket summary and description with `[REDACTED:type]` |
+| `findSimilarResolved` | Finds resolved tickets with similar keywords, fetches fix comments in parallel, and flags injection per item |
+| `findKbArticles` | Searches Confluence for matching knowledge-base articles in parallel and flags injection per item |
+| `postTriageNote` | Posts the triage summary as an internal note on `service_desk` projects (re-redacted and truncated below Jira's limit) |
+| `maskPiiInTicket` | Replaces PII in the ticket summary (<= 255 chars), ADF text, link marks, and `inlineCard`/`blockCard` URLs with `[REDACTED_TYPE]`, and logs an internal audit note on `service_desk` projects |
+| `redactAnyText` | Redacts personal data and checks prompt injection on any arbitrary text (up to 20,000 characters) |
+
+### Atlassian MCP server (`rovo:mcp`)
+
+Triage Guard defines the `triage-guard-mcp` server (**Triage Guard Guardrails**), exposing four read-only actions as MCP tools:
+
+| MCP tool | Purpose |
+|---|---|
+| `redact-text` | Redact personal data and flag prompt injection in any pasted email, log, or chat snippet before an AI reads it |
+| `get-safe-ticket` | Read a Jira ticket with PII removed and prompt-injection status included |
+| `find-similar-resolved` | Retrieve up to 3 resolved tickets with redacted fix comments and per-item injection flags |
+| `find-kb-articles` | Search Confluence KB articles with redacted excerpts and per-item injection flags |
+
+**Using it from Rovo Studio custom agents:** Open Rovo Studio, create or edit a custom agent, open its **Skills / Tools** configuration, and add tools from **Triage Guard Guardrails**. Your agent can call `redact-text` (or the other three read-only tools) before reasoning over untrusted ticket or log text, inheriting the exact same admin rules page.
+
+### Safety checks
+
+- **Issue-key validation:** Every issue key from Rovo is validated against `/^[A-Z][A-Z0-9_]+-\d+$/` before entering any URL or JQL query.
+- **CQL space sanitisation:** `KB_SPACE_KEY` is restricted to letters, digits, `~`, and `_` before entering CQL.
+- **Service-desk-only writes:** Both `postTriageNote` and `maskPiiInTicket` verify `projectTypeKey === 'service_desk'` before modifying tickets or posting comments, because standard Jira projects ignore `sd.public.comment` and would make internal notes public.
+- **Empty-regex rejection:** Custom admin regexes that match empty strings (such as `x*`) are rejected and reported in `ruleProblems`.
+- **Idempotent redaction:** Existing `[REDACTED_...]` tags are skipped so repeated passes never nest tags.
 
 ### Built-in PII rules
 
@@ -102,17 +125,27 @@ Then open any JSM ticket, open Rovo, choose **Triage Guard**, and click **Triage
 
 `read:jira-work`, `write:jira-work`, `search:confluence`, `read:content-details:confluence`, `read:page:confluence`
 
+## Running tests
+
+The project uses Node's built-in test runner (`node:test`) with no extra dependencies:
+
+```bash
+npm test
+```
+
 ## Known limitations
 
 - **Jira history:** after masking, the old description is still visible in the ticket's History tab. Full removal would need an admin-level history purge.
+- **Formatted ADF spans:** `maskPiiInTicket` redacts each text node independently, so PII split across differently formatted text nodes (for example, half bold and half regular) may be missed.
 - **Note author:** internal notes show the current user as author, because the app acts on the user's behalf.
 - **Search:** similar-ticket and KB matching use keyword scoring, not semantic search.
 - **Two agents in Rovo:** the app is installed in both Jira and Confluence, so Rovo lists "Triage Guard" twice. Both work the same way.
+- **Service-desk-only write actions:** `postTriageNote` and `maskPiiInTicket` intentionally refuse non-service-desk Jira projects because internal-only comments cannot be guaranteed there.
 - **Regex-based detection:** like any pattern matcher, it can miss unusual formats or flag false positives. The admin rules page lets teams tune this.
 
 ## Tech
 
-Atlassian Forge, Rovo agent module (`rovo:agent`), Forge actions, Jira REST API, Confluence REST API + CQL, Node.js.
+Atlassian Forge, Rovo agent module (`rovo:agent`), Atlassian MCP server module (`rovo:mcp`), Forge actions, Jira REST API, Confluence REST API + CQL, Node.js (`node:test`).
 
 ## License
 
