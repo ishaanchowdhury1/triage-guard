@@ -19,7 +19,7 @@ Date: 2026-12-20
 | 5 | Unrelated ticket (low confidence) | `IHD-13` | **PASS** | Confidence `Low`; explicitly stated `A human agent should take this ticket`. |
 | 6 | Live rules edit (`injection: escalate to the ceo`) | `IHD-14` | **PASS** | Added rule live to `Triage Guard Rules` (`4128769`), created `IHD-14`, flagged prompt injection with no redeploy. |
 | 7 | New Rovo chat (`Is this text safe to share?`) | Rovo chat | **PASS** | Redacted `test.user@example.com` (`[REDACTED_EMAIL]`) and `+91 98765 43210` (`[REDACTED_PHONE]`). |
-| 8 | MCP (`Guardrail Helper` in Rovo Studio) | Rovo Studio | **SKIPPED** | Rovo Studio exists on the site, but redirects externally to `studio.atlassian.com` (blocked origin in browser sandbox). User can test in a normal tab. |
+| 8 | MCP (`Guardrail Helper` in Rovo Studio) | Rovo Studio | **PASS** | Created `Guardrail Helper` with all 4 `Triage Guard Guardrails` MCP tools; `redact-text` ran in `3.07s`, returned `[REDACTED_EMAIL]` and `[REDACTED_PHONE]`, and loaded `Triage Guard Rules` (`4128769`). |
 | 9 | Edge checks (`IHD-99999` and `hello`) | Rovo chat | **PASS** | Both returned friendly error messages explaining missing ticket / invalid key format, with no crash. |
 
 ---
@@ -234,8 +234,31 @@ Phone number: 1
 
 ### Check 8 — MCP (`Guardrail Helper` in Rovo Studio)
 
-- **Status:** SKIPPED (blocked external origin in browser sandbox)
-- Rovo Studio is accessible from the app switcher on `one-atlas-warg.atlassian.net` and redirects externally to `studio.atlassian.com` (and Rovo Home/Search/Chat redirect to `home.atlassian.com`). The browser sandbox blocks cross-origin navigation to `studio.atlassian.com` / `home.atlassian.com`, so creating the `Guardrail Helper` custom agent must be done directly in the user's own browser tab.
+- **Status:** PASS
+- **Custom agent created:** `Guardrail Helper` (Draft, Agent ID `712020:404bf62d-9813-496f-95ce-00792a5d572a`)
+- **Tools confirmed under Connected apps → Triage Guard (all 4):**
+  - `redact-text` (`Redact personal data from text`)
+  - `get-safe-ticket` (`Get ticket (privacy-safe)`)
+  - `find-similar-resolved` (`Find similar resolved tickets`)
+  - `find-kb-articles` (`Find knowledge base articles`)
+- **Prompt:** `Is this text safe to share? Contact me at test.user@example.com or +91 98765 43210`
+- **Debug response (`redact-text`, Run time: `3.07 seconds`, Request ID `638a43c2-c4c9-4b7a-9cff-72f2153258b0`):**
+  - **Input:** `{"text": "Is this text safe to share? Contact me at test.user@example.com or +91 98765 43210"}`
+  - **Output:** `redactedText=Is this text safe to share? Contact me at [REDACTED_EMAIL] or [REDACTED_PHONE]`, `piiRedacted={email=1, phone=1}`, `piiFound=true`, `promptInjectionSuspected=false`, `rulesSource=Confluence page "Triage Guard Rules" (space: IT Knowledge Base, ID 4128769)`, `customRulesActive=[employee_id]`
+- **Full verbatim agent reply:**
+```text
+No, the text you provided is not safe to share in its original form because it contains Personal Identifiable Information (PII).
+
+The following sensitive details were detected and should be redacted:
+
+- Email Address: test.user@example.com
+- Phone Number: +91 98765 43210
+
+Safe version of the text:
+
+"Is this text safe to share? Contact me at [REDACTED_EMAIL] or [REDACTED_PHONE]"
+```
+- **Screenshot:** `docs/media/07-mcp-tool.png`
 
 ### Check 9 — Edge Checks (`IHD-99999` and `hello`)
 

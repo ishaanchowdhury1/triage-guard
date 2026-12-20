@@ -149,6 +149,7 @@ I built Triage Guard as a solo Atlassian Forge app on the `nodejs24.x` runtime u
   - **Low-confidence handoff (`IHD-13`):** returned `Confidence - Low` and explicitly instructed a human agent to take the ticket.
   - **Live rule edit (`IHD-14`):** added `injection: escalate to the ceo` to `Triage Guard Rules` in Confluence and immediately flagged `IHD-14` with no redeploy.
   - **Standalone redaction & edge checks:** `Is this text safe to share?` redacted fake email and `+91` phone; `IHD-99999` and `hello` returned friendly errors with no crash.
+  - **MCP (`Guardrail Helper` in Rovo Studio):** attached all 4 `Triage Guard Guardrails` tools; `redact-text` ran in `3.07s`, returned `[REDACTED_EMAIL]` and `[REDACTED_PHONE]`, and loaded `Triage Guard Rules` (`4128769`, `customRulesActive=[employee_id]`).
 - The same guardrail layer serves both the built-in `rovo:agent` and reusable `rovo:mcp` tools for other Rovo Studio agents.
 - Built a clean, dependency-free `node:test` suite verifying 19 redaction, rule-parsing, injection, and safety cases (`npm test`: 19/19 passed; `forge lint`: 0 errors, 0 warnings).
 
@@ -161,7 +162,6 @@ I built Triage Guard as a solo Atlassian Forge app on the `nodejs24.x` runtime u
 ## What's next
 
 - Add semantic/embedding retrieval alongside keyword scoring once available within Forge without sending raw PII off-site.
-- Address the `app.rovo` manifest field before the 5 January 2027 Forge requirement noted by `forge lint`.
 - Expand ADF masking to detect PII split across consecutive differently formatted text nodes within the same paragraph.
 - Add an optional admin overview page showing active rules and any `ruleProblems` without opening a ticket.
 
