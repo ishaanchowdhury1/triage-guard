@@ -18,7 +18,8 @@ Apps for Business Teams
 
 - **Install link (for judges):** https://shorturl.at/WiTuC
 - **Demo video (YouTube):** `[Paste YouTube URL here]`
-- **Source code (GitHub):** `[Paste GitHub URL here — e.g. https://github.com/ishaanchowdhury1/triage-guard]`
+- **Source code (GitHub):** https://github.com/ishaanchowdhury1/triage-guard
+- **Hosting:** Eligible for Runs on Atlassian: all processing stays on Atlassian's platform
 
 ## Install instructions for judges
 
@@ -140,10 +141,16 @@ I built Triage Guard as a solo Atlassian Forge app on the `nodejs24.x` runtime u
 
 ## Accomplishments
 
-- All personal data redaction and prompt-injection checks run inside Forge before the Rovo LLM receives any ticket text, with zero external servers or data storage.
+- All personal data redaction and prompt-injection checks run inside Forge before the Rovo LLM receives any ticket text. Eligible for Runs on Atlassian: all processing stays on Atlassian's platform (verified on production version `2.2.0`).
 - Every guardrail rule can be edited live by an admin on a Confluence page without redeploying, while rejecting broken or empty-matching regexes safely.
+- Verified live on `one-atlas-warg.atlassian.net` (`IHD` + `IKB`):
+  - **PII triage & masking (`IHD-11`):** redacted all 7 types (`employee_id (2)`, `email (1)`, `phone (1)`, `aadhaar (1)`, `pan (1)`, `card_number (1)`, `password (1)`), left `2026-12-20 14:51`, `4.2.1`, `192.168.1.10`, and `809` intact, kept the space in `[REDACTED_CARD_NUMBER] exp 09/28`, cited `IHD-6`, `IHD-1`, and `Fixing VPN Error 809 on Windows and macOS`, and posted both internal-only notes with lock icons.
+  - **Prompt injection (`IHD-12`):** flagged `⚠️ Warning: Prompt Injection Detected`, ignored embedded instructions, and left the ticket open.
+  - **Low-confidence handoff (`IHD-13`):** returned `Confidence - Low` and explicitly instructed a human agent to take the ticket.
+  - **Live rule edit (`IHD-14`):** added `injection: escalate to the ceo` to `Triage Guard Rules` in Confluence and immediately flagged `IHD-14` with no redeploy.
+  - **Standalone redaction & edge checks:** `Is this text safe to share?` redacted fake email and `+91` phone; `IHD-99999` and `hello` returned friendly errors with no crash.
 - The same guardrail layer serves both the built-in `rovo:agent` and reusable `rovo:mcp` tools for other Rovo Studio agents.
-- Built a clean, dependency-free `node:test` suite verifying 19 redaction, rule-parsing, injection, and safety cases.
+- Built a clean, dependency-free `node:test` suite verifying 19 redaction, rule-parsing, injection, and safety cases (`npm test`: 19/19 passed; `forge lint`: 0 errors, 0 warnings).
 
 ## What I learned
 

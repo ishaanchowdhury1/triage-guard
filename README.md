@@ -10,6 +10,25 @@ Built with Atlassian Forge for **Codegeist 2026** (Apps for Business Teams, **Be
   - Choose your site and keep both **Jira** and **Confluence** ticked. If Confluence shows "Installation failed", click **Install** again. It usually works on the second try.
   - Then open any Jira Service Management ticket, open Rovo, pick **Triage Guard**, and click **Triage this ticket safely**.
 - **Demo video:** _[Add YouTube URL here]_
+- **Runs on Atlassian:** Eligible for Runs on Atlassian — all processing stays on Atlassian's platform.
+
+---
+
+## Screenshots
+
+| Triage result & KB citation | Internal triage & audit notes |
+|---|---|
+| ![Triage Guard privacy check and KB citation](docs/media/01-triage-result.png) | ![Internal notes with lock icons](docs/media/02-internal-note.png) |
+
+| Masked ticket (timestamp preserved) | Prompt-injection warning |
+|---|---|
+| ![Masked ticket with redacted tags](docs/media/03-masked-ticket.png) | ![Prompt-injection warning on ticket](docs/media/04-injection-warning.png) |
+
+| Admin rules page (no redeploy) | Safe-to-share redaction |
+|---|---|
+| ![Confluence Triage Guard Rules page](docs/media/05-rules-page.png) | ![Safe-to-share redaction chat](docs/media/06-safe-to-share.png) |
+
+![Triage Guard Architecture](docs/media/architecture.png)
 
 ---
 
