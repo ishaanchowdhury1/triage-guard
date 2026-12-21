@@ -10,9 +10,14 @@ Privacy-first Rovo agent and MCP server for Jira Service Management that redacts
 
 *(178 characters — under the 200-character limit.)*
 
-## Category
+## Category & Bonus Prize
 
-Apps for Business Teams
+- **Category:** Apps for Business Teams
+- **Why this category:** Service desk agents in IT, HR and support handle sensitive personal data every day. Triage Guard helps them triage faster without exposing that data to AI.
+- **Bonus prize:** Best app with Atlassian MCP *(Devpost uses a single-select bonus prize dropdown)*
+- **App ID:** `afdecdc7-1701-49f2-97b4-33fb1b7715a5`
+- **Submitter type / Country / Start date / New?:** Individual · India · 3 December 2026 · New project
+- **AI tools leveraged:** Claude and Google Antigravity (Gemini) for coding help, testing and documentation.
 
 ## Links
 
@@ -178,15 +183,27 @@ I built Triage Guard as a solo Atlassian Forge app on the `nodejs24.x` runtime u
 - `cql`
 - `jql`
 
-## Bonus prizes
+## Bonus Prize: Best app with Atlassian MCP
 
-### Best Agents
+I am submitting Triage Guard to **Best app with Atlassian MCP**. Alongside the main Jira Service Management `rovo:agent` experience (`triage-guard-agent`), the app ships a `rovo:mcp` module (`triage-guard-mcp`, named **Triage Guard Guardrails**) exposing four read-only Forge actions as reusable MCP tools:
 
-Triage Guard defines the `rovo:agent` module (`triage-guard-agent`) backed by six Forge `action` modules (`get-safe-ticket`, `find-similar-resolved`, `find-kb-articles`, `post-triage-note`, `mask-pii-in-ticket`, and `redact-text`). Rather than wrapping a single prompt, it enforces PII redaction and normalised prompt-injection checks inside Forge before the model reads data, grounds every fix in cited resolved tickets and Confluence KB articles with confidence ratings, and requires explicit user confirmation before writing internal notes or masking tickets.
+- `redact-text` — redacts PII and flags prompt injection in arbitrary text (up to 20,000 characters)
+- `get-safe-ticket` — returns a Jira ticket with PII removed and injection status
+- `find-similar-resolved` — returns up to 3 resolved tickets with redacted fix comments and per-item injection flags
+- `find-kb-articles` — searches Confluence KB articles with redacted content and per-item injection flags
 
-### Best app with Atlassian MCP
+Verified live in **Rovo Studio** (`studio.atlassian.com`) with a custom agent named **Guardrail Helper**: all 4 tools appeared under Connected apps → Triage Guard, and calling `redact-text` on `"Is this text safe to share? Contact me at test.user@example.com or +91 98765 43210"` completed in `3.07s`, returned `[REDACTED_EMAIL]` and `[REDACTED_PHONE]`, and loaded live rules from the Confluence `Triage Guard Rules` page (`ID 4128769`, `customRulesActive=[employee_id]`).
 
-Triage Guard includes the `rovo:mcp` module (`triage-guard-mcp`, named **Triage Guard Guardrails**), exposing four read-only actions (`redact-text`, `get-safe-ticket`, `find-similar-resolved`, and `find-kb-articles`) as MCP tools. Any custom agent built in Rovo Studio can attach these tools to redact arbitrary emails, logs, or chat snippets and check for prompt injection using the exact same Confluence-managed `Triage Guard Rules` page — keeping all processing inside Forge.
+## Gallery Captions (order: 01 → 07, then architecture.png)
+
+1. `01-triage-result.png` — Triage Guard redacts 7 PII types on IHD-11 and cites the VPN KB article and resolved tickets.
+2. `02-internal-note.png` — Two internal-only notes (lock icon) posted on IHD-11 after user confirmation.
+3. `03-masked-ticket.png` — IHD-11 after masking: PII replaced with tags while timestamp, version, IP, and error 809 stay intact.
+4. `04-injection-warning.png` — Prompt-injection warning on IHD-12; embedded instructions ignored and ticket kept open.
+5. `05-rules-page.png` — Confluence Triage Guard Rules page — admins update patterns live with no redeploy.
+6. `06-safe-to-share.png` — Standalone safe-to-share check redacting a fake email and +91 phone number.
+7. `07-mcp-tool.png` — Rovo Studio Guardrail Helper calling the redact-text MCP tool from Triage Guard Guardrails.
+8. `architecture.png` — Architecture: all redaction and injection checks run inside Forge so only redacted text reaches the LLM.
 
 ## How it meets the main technology requirement
 
